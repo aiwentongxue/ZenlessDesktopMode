@@ -5,6 +5,7 @@
 #include "DesktopPolicy.hpp"
 #include "MachOImage.hpp"
 #include "TextInputFocus.hpp"
+#include "MapWheel.hpp"
 
 #include <array>
 #include <cstring>
@@ -461,6 +462,41 @@ bool ConfirmShortcutWheel(int selection) {
         !HasClass(ReadPointer(button + 0x40), "UnityAction")) return false;
     // Invoke the original button, including the action configured for this slot in game.
     reinterpret_cast<void (*)(uintptr_t, const void *)>(slideAddress + ActivateWheelButton)(button, nullptr);
+    return true;
+}
+
+bool ZoomOpenMap(double delta, bool precise, bool deviceInverted) {
+    if (!loadingSupported || !std::isfinite(delta) || delta == 0 ||
+        !FindUIController("UIUrbanMapPageController", 0x10)) return false;
+
+    constexpr const char *core = "UnityEngine.CoreModule.dll";
+    constexpr const char *ui = "UnityEngine.UI.dll";
+    static const auto *find = ManagedMethod(core, "UnityEngine", "GameObject", "Find", 1);
+    if (!find) return false;
+    using Find = void *(*)(void *, const void *);
+    const auto makeString = reinterpret_cast<void *(*)(const char *)>(slideAddress + NewManagedString);
+    void *object = reinterpret_cast<Find>(find[0])(
+        makeString("/UIRootProxy/UICanvas/UIRoot/UrbanMapPage-Wrapper/AdaptRoot/UrbanMapPage-Wrapper/"
+                   "SafeArea/UrbanMapPage/Bottom/Right/Scale/Slider"), find);
+    if (!object) return false;
+
+    static const auto *component = ManagedMethod(core, "UnityEngine", "GameObject", "GetComponentByName", 1);
+    static const auto *active = ManagedMethod(core, "UnityEngine", "Behaviour", "get_isActiveAndEnabled", 0);
+    static const auto *interactable = ManagedMethod(ui, "UnityEngine.UI", "Selectable", "IsInteractable", 0);
+    static const auto *getValue = ManagedMethod(ui, "UnityEngine.UI", "Slider", "get_normalizedValue", 0);
+    static const auto *setValue = ManagedMethod(ui, "UnityEngine.UI", "Slider", "set_normalizedValue", 1);
+    if (!component || !active || !interactable || !getValue || !setValue) return false;
+    using Component = void *(*)(void *, void *, const void *);
+    using Check = bool (*)(void *, const void *);
+    using Get = float (*)(void *, const void *);
+    using Set = void (*)(void *, float, const void *);
+    void *slider = reinterpret_cast<Component>(component[0])(object, makeString("Slider"), component);
+    if (!slider || !reinterpret_cast<Check>(active[0])(slider, active) ||
+        !reinterpret_cast<Check>(interactable[0])(slider, interactable)) return false;
+    const float value = reinterpret_cast<Get>(getValue[0])(slider, getValue);
+    if (!std::isfinite(value)) return false;
+    const float zoom = desktop::MapZoomValue(value, delta, precise, deviceInverted, 0.05F);
+    if (zoom != value) reinterpret_cast<Set>(setValue[0])(slider, zoom, setValue);
     return true;
 }
 

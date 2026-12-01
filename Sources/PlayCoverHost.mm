@@ -427,8 +427,14 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     if (_pointerUnlocked && (type == Moved || type == LeftDragged || type == RightDragged || type == OtherDragged)) {
         [self updateCursorAt:PointerLocation() force:true];
     }
-    if (!_mouseRelay || _screenSize[0] <= 0 || _screenSize[1] <= 0) return event;
     const CGPoint point = _captured ? _capturePoint : PointerLocation();
+    if (type == Wheel && _pointerUnlocked && !_captured && _layout == zzz::Layout::keyboardMouse &&
+        !desktop::TextInputFocused() && !Send<NSUInteger>(event, "momentumPhase") &&
+        IsGameHit(_gameView, _viewport, point) &&
+        zzz::ZoomOpenMap(Send<CGFloat>(event, "scrollingDeltaY"),
+                         Send<BOOL>(event, "hasPreciseScrollingDeltas"),
+                         Send<BOOL>(event, "isDirectionInvertedFromDevice"))) return nil;
+    if (!_mouseRelay || _screenSize[0] <= 0 || _screenSize[1] <= 0) return event;
     if (!_captured && !_mouse.buttons && !IsGameHit(_gameView, _viewport, point)) return event;
     [self mousePosition:point];
 

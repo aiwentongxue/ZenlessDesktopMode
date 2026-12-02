@@ -7,6 +7,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#include "AdaptiveCompatibility.hpp"
 #include "DesktopPolicy.hpp"
 #include "TextInputFocus.hpp"
 
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <string>
 #include <type_traits>
 
 namespace {
@@ -170,7 +172,8 @@ double CameraGain() {
     constexpr double DefaultGain = 0.72;
     NSURL *home = [NSURL fileURLWithPath:NSHomeDirectoryForUser(NSUserName()) isDirectory:YES];
     NSURL *settings = [home URLByAppendingPathComponent:
-        @"Library/Containers/io.playcover.PlayCover/App Settings/com.miHoYo.Nap.plist"];
+        [NSString stringWithFormat:@"Library/Containers/io.playcover.PlayCover/App Settings/%@.plist",
+                                   NSBundle.mainBundle.bundleIdentifier]];
     NSNumber *value = [NSDictionary dictionaryWithContentsOfURL:settings][@"sensitivity"];
     return [value isKindOfClass:NSNumber.class] && std::isfinite(value.doubleValue)
         ? DefaultGain * (std::clamp(value.doubleValue, 0.0, 100.0) / 50.0)
@@ -768,6 +771,9 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
 
 namespace {
 
+const zzz::ClientProfile *clientProfile;
+std::optional<zzz::ClientProfile> adaptiveClient;
+
 void FindEngine() {
     static bool started;
     if (started) return;
@@ -777,7 +783,14 @@ void FindEngine() {
         const auto *header = _dyld_get_image_header(i);
         if (!header || header->magic != MH_MAGIC_64) return;
         started = true;
-        if (zzz::StartGameInput(*reinterpret_cast<const mach_header_64 *>(header), _dyld_get_image_vmaddr_slide(i))) {
+        const auto &engine = *reinterpret_cast<const mach_header_64 *>(header);
+        const auto slide = _dyld_get_image_vmaddr_slide(i);
+        const zzz::MachOImage image(engine, slide);
+        if ((!clientProfile || !image.hasUUID(clientProfile->unityUUID)) && adaptiveClient) {
+            zzz::ResolveClient(image, *adaptiveClient);
+            clientProfile = &*adaptiveClient;
+        }
+        if (clientProfile && zzz::StartGameInput(engine, slide, *clientProfile)) {
             static ZZZDMPlayCoverHost *host;
             host = [ZZZDMPlayCoverHost new];
             [host start];
@@ -793,11 +806,18 @@ void EngineLoaded(const mach_header *header, intptr_t) {
 } // namespace
 
 __attribute__((constructor)) static void LoadZenlessDesktopMode() {
-    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.miHoYo.Nap"]) return;
-    if (![[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"3.3.1"] ||
-        ![[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] isEqual:@"4"]) {
-        NSLog(@"[ZenlessDesktopMode] unsupported game build");
-        return;
-    }
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *version = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *build = [bundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+    if (![version isKindOfClass:NSString.class] || ![build isKindOfClass:NSString.class]) return;
+    static const std::string bundleID = bundle.bundleIdentifier.UTF8String ?: "";
+    static const std::string gameVersion = version.UTF8String ?: "";
+    static const std::string gameBuild = build.UTF8String ?: "";
+    if (bundleID != zzz::Mainland331.bundleID && bundleID != zzz::International331.bundleID) return;
+    clientProfile = zzz::FindClient(bundleID, gameVersion, gameBuild);
+    adaptiveClient = zzz::ClientProfile{
+        bundleID == zzz::Mainland331.bundleID ? zzz::ClientRegion::mainland : zzz::ClientRegion::international,
+        bundleID, gameVersion, gameBuild, {}, 0, 0, true,
+    };
     _dyld_register_func_for_add_image(EngineLoaded);
 }

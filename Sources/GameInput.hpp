@@ -6,6 +6,8 @@
 
 namespace zzz {
 
+struct ClientProfile;
+
 enum class Layout { unknown, touch, keyboardMouse, controller };
 
 struct InputState {
@@ -18,7 +20,7 @@ struct InputState {
     bool loading = false;
 };
 
-bool StartGameInput(const mach_header_64 &image, intptr_t slide);
+bool StartGameInput(const mach_header_64 &image, intptr_t slide, const ClientProfile &client);
 InputState ReadGameInput();
 bool StartupControllerReady();
 bool SelectGameLayout(Layout layout);

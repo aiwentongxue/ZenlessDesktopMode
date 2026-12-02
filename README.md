@@ -1,12 +1,12 @@
 # ZenlessDesktopMode
 
-ZenlessDesktopMode 在 PlayCover 中启用《绝区零》iOS 客户端自带的键鼠布局，支持键鼠与原生手柄热切换。当前适配国服 **3.3.1（构建 4）**，需要 Apple Silicon Mac 和带有用户插件功能的 PlayCover。插件以独立的 arm64 Mac Catalyst dylib 交付，源码按 MIT 授权。
+ZenlessDesktopMode 在 PlayCover 中启用《绝区零》iOS 客户端自带的键鼠布局，支持键鼠与原生手柄热切换。兼容 **3.4.0 国服构建 13 和国际服构建 6**，保留两服的 3.3.1 配置。需要 Apple Silicon Mac 和带有用户插件功能的 PlayCover。插件以独立的 arm64 Mac Catalyst dylib 交付，源码按 MIT 授权。
 
 编辑手机号、短信验证码、账号或密码时，登录表单接收键盘输入。离开输入框后，游戏恢复桌面键盘操作。
 
 启动配置加载期间的手柄切换请求会保留到进度条结束。加载完成后切换到手柄布局，并由游戏显示可按的「进入游戏」提示。
 
-已验证的操作包括 WASD 短按和组合键、苹果键盘的 Fn + F1–F4、鼠标转动镜头，以及 DualSense 摇杆和十字键。按住左 `Option` 可以呼出游戏箭头并回中，松开后恢复镜头控制。打开城市地图后，向前滚动鼠标滚轮放大地图，向后滚动缩小地图。缩放滑杆同步更新。
+此前在 3.3.1 实测了 WASD 短按和组合键、苹果键盘的 Fn + F1–F4、鼠标转动镜头，以及 DualSense 摇杆和十字键。按住左 `Option` 可以呼出游戏箭头并回中，松开后恢复镜头控制。打开城市地图后，向前滚动鼠标滚轮放大地图，向后滚动缩小地图。缩放滑杆同步更新。
 
 在街区按住 `Tab`，移动鼠标选方向，松开即可打开对应菜单。选择时指针隐藏，鼠标留在中心附近时，松开只关闭轮盘。
 
@@ -34,7 +34,7 @@ Release 的 dylib 已内置游戏箭头。要替换箭头，将自己的 64×64 
 
 ## 兼容性
 
-插件当前适配 PlayCover 中的国服 iOS 客户端，应用标识为 `com.miHoYo.Nap`。游戏更新后需要核对客户端版本和 UnityFramework 的原生输入入口。
+国服应用标识为 `com.miHoYo.Nap`，国际服为 `com.HoYoverse.Nap`。插件从当前的 UnityFramework 定位桌面输入、Tab 轮盘和布局设置入口。游戏更新后，通过原生指令和调用关系校验的功能可继续使用。
 
 ## 构建
 
@@ -61,6 +61,6 @@ log stream --style compact --predicate 'process == "ZenlessZoneZero" AND eventMe
 
 ## 实现参考
 
-`Sources/ZenlessInput.mm` 校验客户端构建与 UnityFramework UUID，负责原生输入、布局切换和快捷轮盘确认。`Sources/PlayCoverHost.mm` 处理 PlayCover 的窗口焦点、视口、光标和设备输入。`Sources/GameInput.hpp` 定义宿主与游戏适配层的接口。
+`Sources/AdaptiveCompatibility.hpp` 定位原生调用并核对轮盘、布局设置和界面字段。`Sources/ZenlessInput.mm` 负责原生输入、布局切换和快捷轮盘确认。`Sources/PlayCoverHost.mm` 处理 PlayCover 的窗口焦点、视口、光标和设备输入。
 
 视口、光标和快捷轮盘交互参考同类项目。游戏箭头的权利归对应权利人。[StarRailDesktopMode v0.1.2](https://github.com/aiwentongxue/StarRailDesktopMode/releases/tag/v0.1.2) · [GenshinDesktopMode](https://github.com/cnSniperMike/GenshinDesktopMode) · [Unity Input System](https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/Events.html)

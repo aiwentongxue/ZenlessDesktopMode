@@ -9,6 +9,7 @@
 
 #include "AdaptiveCompatibility.hpp"
 #include "DesktopPolicy.hpp"
+#include "MacWheel.hpp"
 #include "TextInputFocus.hpp"
 
 #include <algorithm>
@@ -246,6 +247,7 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
 
 @implementation ZZZDMPlayCoverHost {
     CADisplayLink *_link;
+    CADisplayLink *_wheelLink;
     id _inputMonitor;
     __weak id _gameWindow;
     __weak UIView *_gameView;
@@ -299,6 +301,13 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     _link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+
+    // Ask for high refresh only during UI scrolling. Controller polling,
+    // gameplay mouse samples and idle menus keep their existing cadence.
+    _wheelLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(wheelFrame:)];
+    _wheelLink.paused = YES;
+    _wheelLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 120);
+    [_wheelLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
 - (void)flushMouse {
@@ -405,6 +414,8 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     if (targetWindow && targetWindow != window) return event;
 
     const auto type = Send<NSUInteger>(event, "type");
+    if (type == LeftDown || type == RightDown || type == OtherDown || type == KeyDown)
+        zzz::UpdateWheel(false);
     if (type == KeyDown || type == KeyUp || type == FlagsChanged) {
         if (desktop::TextInputFocused()) {
             _controllerSwitch.cancel();
@@ -430,13 +441,29 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     if (_pointerUnlocked && (type == Moved || type == LeftDragged || type == RightDragged || type == OtherDragged)) {
         [self updateCursorAt:PointerLocation() force:true];
     }
-    const CGPoint point = _captured ? _capturePoint : PointerLocation();
-    if (type == Wheel && _pointerUnlocked && !_captured && _layout == zzz::Layout::keyboardMouse &&
-        !desktop::TextInputFocused() && !Send<NSUInteger>(event, "momentumPhase") &&
-        IsGameHit(_gameView, _viewport, point) &&
-        zzz::ZoomOpenMap(Send<CGFloat>(event, "scrollingDeltaY"),
-                         Send<BOOL>(event, "hasPreciseScrollingDeltas"),
-                         Send<BOOL>(event, "isDirectionInvertedFromDevice"))) return nil;
+    CGPoint point = _captured ? _capturePoint : PointerLocation();
+    const desktop::wheel::MacWheel wheel(type == Wheel ? event : nil);
+    if (type == Wheel && _pointerUnlocked && !_captured && !_loading &&
+        _layout == zzz::Layout::keyboardMouse && !desktop::TextInputFocused()) {
+        if (targetWindow) {
+            const auto screen = Send<CGPoint>(window, "convertPointToScreen:", Send<CGPoint>(event, "locationInWindow"));
+            NSArray *screens = Send(NSClassFromString(@"NSScreen"), "screens");
+            if (!screens.count) return event;
+            point = CGPointMake(screen.x, CGRectGetMaxY(Send<CGRect>(screens.firstObject, "frame")) - screen.y);
+        }
+        if (!IsGameHit(_gameView, _viewport, point)) return event;
+        // The visible primary button is delivered as a Catalyst touch. Do
+        // not take over a row the user is currently dragging by hand.
+        if (Send<NSUInteger>(NSClassFromString(@"NSEvent"), "pressedMouseButtons") & 1U) return event;
+        const desktop::WheelInput input{
+            (point.x - _viewport.origin.x) / _viewport.size.width,
+            1.0 - (point.y - _viewport.origin.y) / _viewport.size.height,
+            _viewport.size.height, wheel.y, wheel.precise, wheel.inverted, wheel.momentum};
+        if (zzz::RouteWheel(input)) {
+            _wheelLink.paused = NO;
+            return nil;
+        }
+    }
     if (!_mouseRelay || _screenSize[0] <= 0 || _screenSize[1] <= 0) return event;
     if (!_captured && !_mouse.buttons && !IsGameHit(_gameView, _viewport, point)) return event;
     [self mousePosition:point];
@@ -457,13 +484,11 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
         return nil;
     }
     if (type == Wheel) {
-        const bool precise = Send<BOOL>(event, "hasPreciseScrollingDeltas");
-        const double x = Send<CGFloat>(event, "scrollingDeltaX");
-        const double y = Send<CGFloat>(event, "scrollingDeltaY");
-        const double factor = precise ? 3.0 : 120.0;
-        if (Diagnostics() && y != 0) NSLog(@"[ZenlessDesktopMode] wheel y=%.2f captured=%d", y, _captured);
-        _mouse.scrollX += x * factor;
-        _mouse.scrollY += y * factor;
+        if (wheel.momentum) return nil;
+        const double factor = wheel.precise ? 3.0 : 120.0;
+        if (Diagnostics() && wheel.y != 0) NSLog(@"[ZenlessDesktopMode] wheel y=%.2f captured=%d", wheel.y, _captured);
+        _mouse.scrollX += wheel.x * factor;
+        _mouse.scrollY += wheel.y * factor;
     } else {
         const double dx = Send<CGFloat>(event, "deltaX");
         const double dy = Send<CGFloat>(event, "deltaY");
@@ -574,6 +599,7 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
 }
 
 - (void)releasePointer:(NSNotification *)notification {
+    zzz::UpdateWheel(false);
     if ([notification.name isEqualToString:@"NSWindowDidResignKeyNotification"] &&
         Send(Send(NSClassFromString(@"NSApplication"), "sharedApplication"), "keyWindow")) return;
     [self capture:false center:CGPointZero];
@@ -594,6 +620,7 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
 
 - (void)configureInput:(const zzz::InputState &)input focused:(bool)focused {
     if (_layout != input.layout) {
+        zzz::UpdateWheel(false);
         [self releaseKeyboard];
         _layout = input.layout;
         _pointerActivity.reset();
@@ -724,6 +751,14 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     }
 }
 
+- (void)wheelFrame:(CADisplayLink *)link {
+    id app = Send(NSClassFromString(@"NSApplication"), "sharedApplication");
+    const bool allowed = _gameWindow && _pointerUnlocked && !_captured && !_loading && !_wheelCursorHidden &&
+        _layout == zzz::Layout::keyboardMouse && Send<BOOL>(app, "isActive") &&
+        Send(app, "keyWindow") == _gameWindow;
+    if (!zzz::UpdateWheel(allowed)) link.paused = YES;
+}
+
 - (void)frame:(CADisplayLink *)link {
     (void)link;
     auto input = zzz::ReadGameInput();
@@ -765,6 +800,8 @@ const auto showPointer = reinterpret_cast<CursorDisplay>(dlsym(RTLD_DEFAULT, "CG
     if (_controllerSwitch.takeIfReady(canSwitch, ready) &&
         [self switchLayout:zzz::Layout::controller source:"controller"]) return;
     [self updatePointer:input];
+    if (!focused || !_pointerUnlocked || _captured || _loading || _wheelCursorHidden)
+        zzz::UpdateWheel(false);
 }
 
 @end

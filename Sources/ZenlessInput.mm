@@ -8,7 +8,7 @@
 #include "InputProfile.hpp"
 #include "MachOImage.hpp"
 #include "TextInputFocus.hpp"
-#include "MapWheel.hpp"
+#include "CityLists.hpp"
 
 #include <algorithm>
 #include <array>
@@ -546,38 +546,44 @@ bool ConfirmShortcutWheel(int selection) {
     return true;
 }
 
-bool ZoomOpenMap(double delta, bool precise, bool deviceInverted) {
-    if ((!loadingSupported && !adaptiveInput) || !std::isfinite(delta) || delta == 0 ||
-        (!adaptiveInput && !FindUIController("UIUrbanMapPageController"))) return false;
+namespace {
+desktop::wheel::Method WheelMethod(const char *module, const char *space, const char *type,
+                                   const char *name, int arguments) {
+    const auto *method = ManagedMethod(module, space, type, name, arguments);
+    if (!method) return {};
+    return {method[0], method};
+}
 
-    constexpr const char *core = "UnityEngine.CoreModule.dll";
-    constexpr const char *ui = "UnityEngine.UI.dll";
-    static const auto *find = ManagedMethod(core, "UnityEngine", "GameObject", "Find", 1);
-    if (!find) return false;
-    using Find = void *(*)(void *, const void *);
-    void *object = reinterpret_cast<Find>(find[0])(
-        makeString("/UIRootProxy/UICanvas/UIRoot/UrbanMapPage-Wrapper/AdaptRoot/UrbanMapPage-Wrapper/"
-                   "SafeArea/UrbanMapPage/Bottom/Right/Scale/Slider"), find);
-    if (!object) return false;
+desktop::wheel::WheelMotion wheelMotion;
+desktop::wheel::GridSteps gridSteps;
 
-    static const auto *component = ManagedMethod(core, "UnityEngine", "GameObject", "GetComponentByName", 1);
-    static const auto *active = ManagedMethod(core, "UnityEngine", "Behaviour", "get_isActiveAndEnabled", 0);
-    static const auto *interactable = ManagedMethod(ui, "UnityEngine.UI", "Selectable", "IsInteractable", 0);
-    static const auto *getValue = ManagedMethod(ui, "UnityEngine.UI", "Slider", "get_normalizedValue", 0);
-    static const auto *setValue = ManagedMethod(ui, "UnityEngine.UI", "Slider", "set_normalizedValue", 1);
-    if (!component || !active || !interactable || !getValue || !setValue) return false;
-    using Component = void *(*)(void *, void *, const void *);
-    using Check = bool (*)(void *, const void *);
-    using Get = float (*)(void *, const void *);
-    using Set = void (*)(void *, float, const void *);
-    void *slider = reinterpret_cast<Component>(component[0])(object, makeString("Slider"), component);
-    if (!slider || !reinterpret_cast<Check>(active[0])(slider, active) ||
-        !reinterpret_cast<Check>(interactable[0])(slider, interactable)) return false;
-    const float value = reinterpret_cast<Get>(getValue[0])(slider, getValue);
-    if (!std::isfinite(value)) return false;
-    const float zoom = desktop::MapZoomValue(value, delta, precise, deviceInverted, 0.05F);
-    if (zoom != value) reinterpret_cast<Set>(setValue[0])(slider, zoom, setValue);
-    return true;
+bool RouteControl(const desktop::WheelInput &input, desktop::wheel::WheelMotion &motion) {
+    if ((!loadingSupported && !adaptiveInput) || !makeString || !NSThread.isMainThread || !input.valid())
+        return false;
+    using namespace desktop::wheel;
+    static const Geometry geometry{WheelMethod, makeString};
+    static const CityLists lists{WheelMethod, [](void *object, const char *kind) {
+        return HasClass(reinterpret_cast<uintptr_t>(object), kind);
+    }, gridSteps};
+    static const MapSlider slider{WheelMethod};
+    return lists.route(geometry, slider, input, motion);
+}
+} // namespace
+
+bool RouteWheel(const desktop::WheelInput &input) {
+    if (!NSThread.isMainThread) return false;
+    return wheelMotion.receive(input, desktop::wheel::Now(), RouteControl);
+}
+
+bool UpdateWheel(bool allowed) {
+    if (!wheelMotion.active() && !gridSteps.instance) return false;
+    if (!allowed || desktop::TextInputFocused()) {
+        wheelMotion.cancel();
+        gridSteps = {};
+        return false;
+    }
+    wheelMotion.frame(desktop::wheel::Now(), RouteControl);
+    return wheelMotion.active();
 }
 
 std::array<int, 2> InputScreenSize() {

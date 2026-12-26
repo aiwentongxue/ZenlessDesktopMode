@@ -11,3 +11,15 @@ xcrun --sdk macosx clang++ -std=c++20 -Wall -Wextra -Werror \
 xcrun clang++ -std=c++20 -Wall -Wextra -Werror -I"$project/Sources" \
     "$project/Tests/DesktopCompatibilityTests.cpp" -o "$output/DesktopCompatibilityTests"
 "$output/DesktopCompatibilityTests"
+
+xcrun clang++ -std=c++20 -Wall -Wextra -Werror -I"$project/Sources" \
+    "$project/Tests/WheelInputTests.cpp" -o "$output/WheelInputTests"
+"$output/WheelInputTests"
+
+xcrun clang++ -std=c++20 -Wall -Wextra -Werror -I"$project/Sources" \
+    "$project/Tests/CityListsTests.cpp" -o "$output/CityListsTests"
+"$output/CityListsTests"
+
+xcrun clang++ -std=c++20 -fobjc-arc -Wall -Wextra -Werror -I"$project/Sources" \
+    -framework AppKit -framework CoreGraphics "$project/Tests/MacWheelTests.mm" -o "$output/MacWheelTests"
+"$output/MacWheelTests"

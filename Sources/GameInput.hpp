@@ -3,6 +3,7 @@
 #include <mach-o/loader.h>
 #include <cstdint>
 #include "UnityEvents.hpp"
+#include "MenuWheel.hpp"
 
 namespace zzz {
 
@@ -28,7 +29,8 @@ void SetKeyboardRouteActive(bool active);
 void SendGameKey(unsigned key, bool pressed);
 void QueueMouse(const MouseState &state);
 bool ShortcutWheelOpen();
-bool ZoomOpenMap(double delta, bool precise, bool deviceInverted);
+bool RouteWheel(const desktop::WheelInput &input);
+bool UpdateWheel(bool allowed);
 int SelectShortcutWheelDirection(const std::array<float, 2> &direction);
 bool ConfirmShortcutWheel(int selection);
 std::array<int, 2> InputScreenSize();
